@@ -2,7 +2,7 @@ import { DatePipe, isPlatformBrowser } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, ElementRef, PLATFORM_ID, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { WhatsAppConversationDto, WhatsAppMessageDto, WhatsAppStatusDto } from './dto/whatsapp.dto';
+import { WhatsAppConversationDto, WhatsAppMessageDto, WhatsAppStickerDto, WhatsAppStickerSyncStatusDto, WhatsAppStatusDto } from './dto/whatsapp.dto';
 import { WhatsAppService } from './services/whatsapp.service';
 
 @Component({
@@ -25,6 +25,24 @@ export class App {
   protected readonly sending = signal(false);
   protected readonly sendingAudio = signal(false);
   protected readonly sendingVisual = signal(false);
+  protected readonly stickers = signal<WhatsAppStickerDto[]>([]);
+  protected readonly showStickers = signal(false);
+  protected readonly loadingStickers = signal(false);
+  protected readonly syncingStickers = signal(false);
+  protected readonly stickerError = signal('');
+  protected readonly stickerSyncStatus = signal<WhatsAppStickerSyncStatusDto | null>(null);
+  protected readonly stickerSyncLabel = computed(() => {
+    const sync = this.stickerSyncStatus();
+    if (!sync) return '';
+    const available = this.stickers().filter((sticker) => sticker.favorite).length;
+    if (available) return `${available} favorita(s) na galeria.`;
+    if (!sync.observed) return 'Nenhuma alteração de favoritas chegou à API nesta sessão.';
+    if (sync.lastResult === 'download_failed') return 'Favorita recebida, mas o download falhou.';
+    if (sync.lastResult === 'unsupported_media' || sync.lastResult === 'metadata_missing')
+      return 'Favorita recebida sem mídia que a API consiga baixar.';
+    if (sync.lastResult === 'invalid_webp') return 'Favorita recebida com arquivo inválido.';
+    return `${sync.saved} figurinha(s) favorita(s) baixada(s) nesta sessão.`;
+  });
   protected readonly selectedImage = signal<File | null>(null);
   protected readonly imagePreviewUrl = signal<string | null>(null);
   protected readonly imageError = signal('');
@@ -36,6 +54,9 @@ export class App {
   protected readonly statusError = signal('');
   protected readonly chatError = signal('');
   protected readonly importingContacts = signal(false);
+  protected readonly syncingContacts = signal(false);
+  protected readonly contactSyncMessage = signal('');
+  protected readonly contactSyncError = signal('');
   protected readonly contactImportMessage = signal('');
   protected readonly contactImportError = signal('');
   protected readonly sendError = signal('');
@@ -96,11 +117,15 @@ export class App {
         this.loading.set(false);
         if (status.status === 'connected') {
           this.loadConversations();
+          if (this.showStickers()) this.refreshStickers();
         } else {
           if (this.recording() || this.recordedAudio()) this.discardRecording();
           this.clearSelectedImage();
           this.conversations.set([]);
           this.messages.set([]);
+          this.stickers.set([]);
+          this.stickerSyncStatus.set(null);
+          this.showStickers.set(false);
           this.selectedId.set(null);
         }
       },
@@ -136,17 +161,36 @@ export class App {
     }
     this.importingContacts.set(true);
     this.whatsApp.importContacts(file).subscribe({
-      next: ({ found, matched, imported }) => {
+      next: ({ found, imported }) => {
         this.importingContacts.set(false);
         this.contactImportMessage.set(!found ? 'Nenhum telefone válido encontrado no arquivo.'
-          : !matched ? 'Nenhum número do arquivo corresponde aos contatos desta conta.'
-          : imported ? `${imported} nome(s) atualizado(s) na lista.`
-          : 'Os nomes correspondentes já estavam atualizados.');
+          : imported ? `${imported} contato(s) adicionado(s) ou atualizado(s) na lista.`
+          : 'Os contatos do arquivo já estavam atualizados.');
         if (imported) this.loadConversations();
       },
       error: (error: HttpErrorResponse) => {
         this.importingContacts.set(false);
         this.contactImportError.set(error.error?.error || 'Não foi possível importar os contatos.');
+      },
+    });
+  }
+
+  protected syncContacts(): void {
+    if (this.syncingContacts() || this.status()?.status !== 'connected') return;
+    this.syncingContacts.set(true);
+    this.contactSyncMessage.set('');
+    this.contactSyncError.set('');
+    this.whatsApp.syncContacts().subscribe({
+      next: ({ before, after }) => {
+        this.syncingContacts.set(false);
+        this.contactSyncMessage.set(after > before
+          ? `${after - before} contato(s) novo(s) sincronizado(s).`
+          : 'Nenhum contato novo chegou do WhatsApp. Você pode importar sua agenda em .vcf.');
+        this.loadConversations();
+      },
+      error: (error: HttpErrorResponse) => {
+        this.syncingContacts.set(false);
+        this.contactSyncError.set(error.error?.error || 'Não foi possível sincronizar os contatos.');
       },
     });
   }
@@ -187,6 +231,58 @@ export class App {
 
   protected visualUrl(message: WhatsAppMessageDto): string {
     return this.whatsApp.visualUrl(message);
+  }
+
+  protected stickerUrl(sticker: WhatsAppStickerDto): string {
+    return this.whatsApp.stickerUrl(sticker);
+  }
+
+  protected toggleStickers(): void {
+    this.showStickers.update((visible) => !visible);
+    if (this.showStickers()) this.refreshStickers();
+  }
+
+  protected refreshStickers(): void {
+    this.loadStickers();
+    this.whatsApp.getStickerSyncStatus().subscribe({
+      next: (status) => this.stickerSyncStatus.set(status),
+      error: () => this.stickerSyncStatus.set(null),
+    });
+  }
+
+  protected syncStickers(): void {
+    if (this.syncingStickers() || this.status()?.status !== 'connected') return;
+    this.syncingStickers.set(true);
+    this.stickerError.set('');
+    this.whatsApp.syncStickers().subscribe({
+      next: ({ stickers, status }) => {
+        this.stickers.set(stickers);
+        this.stickerSyncStatus.set(status);
+        this.syncingStickers.set(false);
+      },
+      error: (error: HttpErrorResponse) => {
+        this.syncingStickers.set(false);
+        this.stickerError.set(error.error?.error || 'Não foi possível sincronizar as favoritas.');
+      },
+    });
+  }
+
+  protected sendSavedSticker(sticker: WhatsAppStickerDto): void {
+    const to = this.selectedId();
+    if (!to || this.status()?.status !== 'connected' || this.sendingVisual()) return;
+    this.sendingVisual.set(true);
+    this.stickerError.set('');
+    this.whatsApp.sendSavedSticker(to, sticker).subscribe({
+      next: (sent) => {
+        this.sendingVisual.set(false);
+        if (sent.message && this.selectedId() === to) this.addMessage(sent.message);
+        this.loadConversations();
+      },
+      error: (error: HttpErrorResponse) => {
+        this.sendingVisual.set(false);
+        this.stickerError.set(error.error?.error || 'Não foi possível enviar a figurinha.');
+      },
+    });
   }
 
   protected selectImage(event: Event): void {
@@ -374,6 +470,22 @@ export class App {
     });
   }
 
+  private loadStickers(): void {
+    if (this.loadingStickers()) return;
+    this.loadingStickers.set(true);
+    this.stickerError.set('');
+    this.whatsApp.getStickers().subscribe({
+      next: (stickers) => {
+        this.stickers.set(stickers);
+        this.loadingStickers.set(false);
+      },
+      error: () => {
+        this.loadingStickers.set(false);
+        this.stickerError.set('Não foi possível carregar as figurinhas.');
+      },
+    });
+  }
+
   private addMessage(message: WhatsAppMessageDto): void {
     this.messages.update((items) => {
       const index = items.findIndex((item) =>
@@ -399,6 +511,7 @@ export class App {
       this.refreshTimer = null;
       if (this.status()?.status !== 'connected') return;
       this.loadConversations();
+      if (this.showStickers()) this.refreshStickers();
       const jid = this.selectedId();
       if (jid) this.loadMessages(jid);
     }, 300);

@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
-import { ImportedContactsDto, SendWhatsAppMessageDto, SentWhatsAppMessageDto, WhatsAppConversationDto, WhatsAppEvent, WhatsAppMessageDto, WhatsAppStatusDto, WhatsAppConnectionStatus } from '../dto/whatsapp.dto';
+import { ImportedContactsDto, SendWhatsAppMessageDto, SentWhatsAppMessageDto, SyncedContactsDto, WhatsAppConversationDto, WhatsAppEvent, WhatsAppMessageDto, WhatsAppStickerDto, WhatsAppStickerSyncStatusDto, WhatsAppStatusDto, WhatsAppConnectionStatus } from '../dto/whatsapp.dto';
 
 const API_URL = 'http://127.0.0.1:3000/api/whatsapp';
 
@@ -15,6 +15,10 @@ export class WhatsAppService {
 
   getConversations(): Observable<WhatsAppConversationDto[]> {
     return this.http.get<WhatsAppConversationDto[]>(`${API_URL}/conversations`);
+  }
+
+  syncContacts(): Observable<SyncedContactsDto> {
+    return this.http.post<SyncedContactsDto>(`${API_URL}/contacts/sync`, {});
   }
 
   importContacts(file: File): Observable<ImportedContactsDto> {
@@ -41,6 +45,30 @@ export class WhatsAppService {
     return this.http.post<SentWhatsAppMessageDto>(
       `${API_URL}/messages/${kind}?to=${encodeURIComponent(to)}`, image,
       { headers: { 'Content-Type': image.type || 'image/png' } }
+    );
+  }
+
+  getStickers(): Observable<WhatsAppStickerDto[]> {
+    return this.http.get<WhatsAppStickerDto[]>(`${API_URL}/stickers`);
+  }
+
+  getStickerSyncStatus(): Observable<WhatsAppStickerSyncStatusDto> {
+    return this.http.get<WhatsAppStickerSyncStatusDto>(`${API_URL}/stickers/sync-status`);
+  }
+
+  syncStickers(): Observable<{ stickers: WhatsAppStickerDto[]; status: WhatsAppStickerSyncStatusDto }> {
+    return this.http.post<{ stickers: WhatsAppStickerDto[]; status: WhatsAppStickerSyncStatusDto }>(
+      `${API_URL}/stickers/sync`, {}
+    );
+  }
+
+  stickerUrl(sticker: WhatsAppStickerDto): string {
+    return `${API_URL}/stickers/${encodeURIComponent(sticker.id)}/image`;
+  }
+
+  sendSavedSticker(to: string, sticker: WhatsAppStickerDto): Observable<SentWhatsAppMessageDto> {
+    return this.http.post<SentWhatsAppMessageDto>(
+      `${API_URL}/stickers/${encodeURIComponent(sticker.id)}/send?to=${encodeURIComponent(to)}`, {}
     );
   }
 

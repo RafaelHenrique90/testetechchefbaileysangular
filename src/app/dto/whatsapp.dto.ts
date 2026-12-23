@@ -29,6 +29,19 @@ export interface WhatsAppMessageDto {
   visualMimeType: string | null;
 }
 
+export interface WhatsAppStickerDto {
+  id: string;
+  timestamp: string;
+  favorite: boolean;
+}
+
+export interface WhatsAppStickerSyncStatusDto {
+  observed: number;
+  saved: number;
+  lastResult: 'waiting' | 'saved' | 'removed' | 'metadata_missing' | 'unsupported_media' | 'invalid_webp' | 'download_failed';
+  lastAt: string | null;
+}
+
 export interface WhatsAppConversationDto {
   id: string;
   name: string;
@@ -41,6 +54,11 @@ export interface ImportedContactsDto {
   found: number;
   matched: number;
   imported: number;
+}
+
+export interface SyncedContactsDto {
+  before: number;
+  after: number;
 }
 
 export type WhatsAppEvent =

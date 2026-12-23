@@ -8,11 +8,17 @@ describe('App', () => {
   const api = {
     getStatus: vi.fn(),
     getConversations: vi.fn(),
+    syncContacts: vi.fn(),
     getMessages: vi.fn(),
     importContacts: vi.fn(),
     sendMessage: vi.fn(),
     sendAudio: vi.fn(),
     sendVisual: vi.fn(),
+    getStickers: vi.fn(),
+    getStickerSyncStatus: vi.fn(),
+    syncStickers: vi.fn(),
+    sendSavedSticker: vi.fn(),
+    stickerUrl: vi.fn((sticker: { id: string }) => `http://127.0.0.1:3000/stickers/${sticker.id}/image`),
     audioUrl: vi.fn((message: { id: string }) => `http://127.0.0.1:3000/audio/${message.id}`),
     visualUrl: vi.fn((message: { id: string }) => `http://127.0.0.1:3000/visual/${message.id}`),
     events: vi.fn((): Observable<WhatsAppEvent> => EMPTY),
@@ -21,7 +27,11 @@ describe('App', () => {
   beforeEach(async () => {
     api.getStatus.mockReturnValue(of({ status: 'awaiting_qr', qrDataUrl: 'data:image/png;base64,cXI=' }));
     api.getConversations.mockReturnValue(of([]));
+    api.syncContacts.mockReturnValue(of({ before: 0, after: 0 }));
     api.getMessages.mockReturnValue(of([]));
+    api.getStickers.mockReturnValue(of([]));
+    api.getStickerSyncStatus.mockReturnValue(of({ observed: 0, saved: 0, lastResult: 'waiting', lastAt: null }));
+    api.syncStickers.mockReturnValue(of({ stickers: [], status: { observed: 0, saved: 0, lastResult: 'waiting', lastAt: null } }));
     api.events.mockReturnValue(EMPTY);
     await TestBed.configureTestingModule({
       imports: [App],
@@ -58,7 +68,29 @@ describe('App', () => {
     fixture.detectChanges();
     expect(api.importContacts).toHaveBeenCalledWith(file);
     expect(fixture.nativeElement.querySelector('.contact-name').textContent).toContain('Ana da agenda');
-    expect(fixture.nativeElement.textContent).toContain('1 nome(s) atualizado(s)');
+    expect(fixture.nativeElement.textContent).toContain('1 contato(s) adicionado(s) ou atualizado(s)');
+  });
+
+  it('mostra contato sem conversa e inicia mensagem após sincronizar', async () => {
+    const jid = '5511888888888@s.whatsapp.net';
+    api.getStatus.mockReturnValue(of({ status: 'connected', qrDataUrl: null }));
+    api.getConversations.mockReturnValue(of([]));
+    api.syncContacts.mockReturnValue(of({ before: 0, after: 1 }));
+    api.getConversations.mockReturnValueOnce(of([])).mockReturnValue(of([
+      { id: jid, name: 'Contato sem conversa', phone: '5511888888888', lastMessage: null, updatedAt: null },
+    ]));
+    api.getMessages.mockReturnValue(of([]));
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.contact-sync button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(api.syncContacts).toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Contato sem conversa');
+    (fixture.nativeElement.querySelector('.contact-button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Nenhuma mensagem sincronizada nesta conversa.');
+    expect(fixture.nativeElement.querySelector('#message')).toBeTruthy();
   });
 
   it('abre o contato e envia e recebe mensagens na conversa selecionada', async () => {
@@ -210,5 +242,36 @@ describe('App', () => {
       if (revokeUrlDescriptor) Object.defineProperty(URL, 'revokeObjectURL', revokeUrlDescriptor);
       else Reflect.deleteProperty(URL, 'revokeObjectURL');
     }
+  });
+
+  it('mostra galeria de figurinhas sincronizadas e envia a escolhida', async () => {
+    const jid = '5511999999999@s.whatsapp.net';
+    const sticker = { id: 'a'.repeat(64), timestamp: '2026-12-23T12:00:00.000Z', favorite: true };
+    api.getStatus.mockReturnValue(of({ status: 'connected', qrDataUrl: null }));
+    api.getConversations.mockReturnValue(of([{ id: jid, name: 'Ana', phone: '5511999999999', lastMessage: null, updatedAt: null }]));
+    api.getStickers.mockReturnValue(of([sticker]));
+    api.getStickerSyncStatus.mockReturnValue(of({ observed: 1, saved: 1, lastResult: 'saved', lastAt: '2026-12-23T12:00:00.000Z' }));
+    api.syncStickers.mockReturnValue(of({ stickers: [sticker], status: { observed: 1, saved: 1, lastResult: 'saved', lastAt: '2026-12-23T12:00:00.000Z' } }));
+    api.sendSavedSticker.mockReturnValue(of({ id: 'sent', to: jid, message: {
+      id: 'sent', jid, fromMe: true, kind: 'sticker', text: '', timestamp: '2026-12-23T12:01:00.000Z', visualAvailable: true
+    } }));
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.contact-button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.sticker-library > button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(api.getStickers).toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('1 favorita(s) na galeria.');
+    (fixture.nativeElement.querySelectorAll('.sticker-library > button')[2] as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(api.syncStickers).toHaveBeenCalled();
+    expect((fixture.nativeElement.querySelector('.sticker-grid img') as HTMLImageElement).src).toContain(sticker.id);
+    expect(fixture.nativeElement.querySelector('.sticker-grid button.favorite')).toBeTruthy();
+    (fixture.nativeElement.querySelector('.sticker-grid button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(api.sendSavedSticker).toHaveBeenCalledWith(jid, sticker);
+    expect(fixture.nativeElement.querySelector('.message-image.sticker')).toBeTruthy();
   });
 });

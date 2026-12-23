@@ -33,8 +33,15 @@
         <label class="visually-hidden" for="contact-search">Buscar contato</label>
         <input id="contact-search" type="search" placeholder="Buscar contato ou número"
           [ngModel]="search()" (ngModelChange)="search.set($event)" />
+        <div class="contact-sync">
+          <button type="button" (click)="syncContacts()" [disabled]="syncingContacts()">
+            {{ syncingContacts() ? 'Sincronizando...' : 'Sincronizar contatos' }}
+          </button>
+          @if (contactSyncMessage()) { <small role="status">{{ contactSyncMessage() }}</small> }
+          @if (contactSyncError()) { <small class="error" role="alert">{{ contactSyncError() }}</small> }
+        </div>
         <div class="contact-import">
-          <label for="contacts-input">{{ importingContacts() ? 'Importando...' : 'Importar nomes da agenda (.vcf)' }}</label>
+          <label for="contacts-input">{{ importingContacts() ? 'Importando...' : 'Importar todos da agenda (.vcf)' }}</label>
           <input id="contacts-input" type="file" accept=".vcf,text/vcard" (change)="importContacts($event)"
             [disabled]="importingContacts()" />
           @if (contactImportMessage()) { <small role="status">{{ contactImportMessage() }}</small> }
@@ -125,6 +132,35 @@
             }
           </div>
           @if (imageError()) { <p class="error composer-error" role="alert">{{ imageError() }}</p> }
+          <div class="sticker-library">
+            <button class="secondary-button" type="button" (click)="toggleStickers()"
+              [attr.aria-expanded]="showStickers()">
+              {{ showStickers() ? 'Ocultar figurinhas' : 'Figurinhas sincronizadas' }}
+            </button>
+            @if (showStickers()) {
+              <button class="secondary-button" type="button" (click)="refreshStickers()" [disabled]="loadingStickers()">Atualizar galeria</button>
+              <button class="secondary-button" type="button" (click)="syncStickers()" [disabled]="syncingStickers()">
+                {{ syncingStickers() ? 'Sincronizando...' : 'Sincronizar favoritas' }}
+              </button>
+              @if (stickerSyncLabel()) { <p role="status">{{ stickerSyncLabel() }}</p> }
+              @if (loadingStickers()) { <span>Carregando figurinhas...</span> }
+              @if (stickerError()) { <p class="error" role="alert">{{ stickerError() }}</p> }
+              @if (!loadingStickers() && !stickers().length && !stickerError()) {
+                <p>Figurinhas das conversas aparecem aqui. Para captar novas favoritas, marque uma no celular com a API ligada.</p>
+              }
+              <div class="sticker-grid" aria-label="Figurinhas das conversas sincronizadas">
+                @for (sticker of stickers(); track sticker.id) {
+                  <button type="button" [class.favorite]="sticker.favorite" [disabled]="sendingVisual()"
+                    (click)="sendSavedSticker(sticker)"
+                    [attr.aria-label]="'Enviar ' + (sticker.favorite ? 'figurinha favorita ' : 'figurinha ') + ($index + 1)"
+                    [attr.title]="sticker.favorite ? 'Enviar favorita' : 'Enviar figurinha'">
+                    <img [src]="stickerUrl(sticker)" alt="" loading="lazy" />
+                    @if (sticker.favorite) { <span class="favorite-badge" aria-hidden="true">★</span> }
+                  </button>
+                }
+              </div>
+            }
+          </div>
           <div class="audio-actions">
             @if (recording()) {
               <span class="recording-label">Gravando...</span>
