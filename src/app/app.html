@@ -1,0 +1,50 @@
+<main class="page">
+  <header>
+    <span class="eyebrow">TechChef</span>
+    <h1>Conexão com WhatsApp</h1>
+    <p>Escaneie o QR Code no WhatsApp em Dispositivos conectados.</p>
+  </header>
+
+  <section class="card" aria-live="polite">
+    <div class="section-heading">
+      <h2>Estado da conexão</h2>
+      <button type="button" (click)="refreshStatus()" [disabled]="loading()">Atualizar</button>
+    </div>
+    <p class="status" [class.connected]="status()?.status === 'connected'">{{ statusLabel() }}</p>
+
+    @if (status()?.qrDataUrl; as qr) {
+      <img class="qr-code" [src]="qr" alt="QR Code para conectar o WhatsApp" />
+      <p>Abra o WhatsApp no celular, toque em Dispositivos conectados e escaneie o código.</p>
+    } @else if (status()?.status === 'connected') {
+      <p>WhatsApp conectado. Você já pode enviar mensagens.</p>
+    } @else {
+      <p>O QR Code aparecerá aqui quando a API iniciar a conexão.</p>
+    }
+
+    @if (statusError()) { <p class="error" role="alert">{{ statusError() }}</p> }
+  </section>
+
+  <section class="card">
+    <h2>Enviar mensagem</h2>
+    <form (ngSubmit)="sendMessage()">
+      <label for="recipient">Número com código do país</label>
+      <input id="recipient" name="recipient" type="tel" inputmode="numeric" placeholder="5511999999999" pattern="[0-9]{8,15}" required [(ngModel)]="recipient" [disabled]="status()?.status !== 'connected' || sending()" />
+      <label for="message">Mensagem</label>
+      <textarea id="message" name="message" rows="4" maxlength="4096" required [(ngModel)]="messageText" [disabled]="status()?.status !== 'connected' || sending()"></textarea>
+      <button type="submit" [disabled]="status()?.status !== 'connected' || sending() || !recipient.trim() || !messageText.trim()">{{ sending() ? 'Enviando...' : 'Enviar' }}</button>
+    </form>
+    @if (sendResult()) { <p class="feedback" role="status">{{ sendResult() }}</p> }
+    @if (sendError()) { <p class="error" role="alert">{{ sendError() }}</p> }
+  </section>
+
+  @if (receivedMessages().length) {
+    <section class="card">
+      <h2>Mensagens recebidas nesta página</h2>
+      <ul class="messages">
+        @for (item of receivedMessages(); track $index) {
+          <li><strong>{{ item.from }}</strong><span>{{ item.text || '(sem texto)' }}</span></li>
+        }
+      </ul>
+    </section>
+  }
+</main>
