@@ -1,50 +1,153 @@
 <main class="page">
   <header>
     <span class="eyebrow">TechChef</span>
-    <h1>Conexão com WhatsApp</h1>
-    <p>Escaneie o QR Code no WhatsApp em Dispositivos conectados.</p>
+    <h1>Conversas do WhatsApp</h1>
+    <p>Conecte sua conta e converse com os contatos sincronizados.</p>
   </header>
 
-  <section class="card" aria-live="polite">
-    <div class="section-heading">
-      <h2>Estado da conexão</h2>
-      <button type="button" (click)="refreshStatus()" [disabled]="loading()">Atualizar</button>
+  <section class="connection-card" aria-live="polite">
+    <div class="connection-heading">
+      <div>
+        <h2>Conexão</h2>
+        <p class="status" [class.connected]="status()?.status === 'connected'">{{ statusLabel() }}</p>
+      </div>
+      <button class="secondary-button" type="button" (click)="refreshStatus()" [disabled]="loading()">Atualizar</button>
     </div>
-    <p class="status" [class.connected]="status()?.status === 'connected'">{{ statusLabel() }}</p>
 
     @if (status()?.qrDataUrl; as qr) {
       <img class="qr-code" [src]="qr" alt="QR Code para conectar o WhatsApp" />
       <p>Abra o WhatsApp no celular, toque em Dispositivos conectados e escaneie o código.</p>
-    } @else if (status()?.status === 'connected') {
-      <p>WhatsApp conectado. Você já pode enviar mensagens.</p>
-    } @else {
+    } @else if (status()?.status !== 'connected') {
       <p>O QR Code aparecerá aqui quando a API iniciar a conexão.</p>
     }
-
     @if (statusError()) { <p class="error" role="alert">{{ statusError() }}</p> }
   </section>
 
-  <section class="card">
-    <h2>Enviar mensagem</h2>
-    <form (ngSubmit)="sendMessage()">
-      <label for="recipient">Número com código do país</label>
-      <input id="recipient" name="recipient" type="tel" inputmode="numeric" placeholder="5511999999999" pattern="[0-9]{8,15}" required [(ngModel)]="recipient" [disabled]="status()?.status !== 'connected' || sending()" />
-      <label for="message">Mensagem</label>
-      <textarea id="message" name="message" rows="4" maxlength="4096" required [(ngModel)]="messageText" [disabled]="status()?.status !== 'connected' || sending()"></textarea>
-      <button type="submit" [disabled]="status()?.status !== 'connected' || sending() || !recipient.trim() || !messageText.trim()">{{ sending() ? 'Enviando...' : 'Enviar' }}</button>
-    </form>
-    @if (sendResult()) { <p class="feedback" role="status">{{ sendResult() }}</p> }
-    @if (sendError()) { <p class="error" role="alert">{{ sendError() }}</p> }
-  </section>
+  @if (status()?.status === 'connected') {
+    <section class="chat-layout" aria-label="Conversas do WhatsApp">
+      <aside class="contact-panel">
+        <div class="panel-heading">
+          <h2>Contatos e conversas</h2>
+          <span class="count">{{ conversations().length }}</span>
+        </div>
+        <label class="visually-hidden" for="contact-search">Buscar contato</label>
+        <input id="contact-search" type="search" placeholder="Buscar contato ou número"
+          [ngModel]="search()" (ngModelChange)="search.set($event)" />
+        <div class="contact-import">
+          <label for="contacts-input">{{ importingContacts() ? 'Importando...' : 'Importar nomes da agenda (.vcf)' }}</label>
+          <input id="contacts-input" type="file" accept=".vcf,text/vcard" (change)="importContacts($event)"
+            [disabled]="importingContacts()" />
+          @if (contactImportMessage()) { <small role="status">{{ contactImportMessage() }}</small> }
+          @if (contactImportError()) { <small class="error" role="alert">{{ contactImportError() }}</small> }
+        </div>
+        @if (chatError()) { <p class="error" role="alert">{{ chatError() }}</p> }
 
-  @if (receivedMessages().length) {
-    <section class="card">
-      <h2>Mensagens recebidas nesta página</h2>
-      <ul class="messages">
-        @for (item of receivedMessages(); track $index) {
-          <li><strong>{{ item.from }}</strong><span>{{ item.text || '(sem texto)' }}</span></li>
+        <div class="contact-list">
+          @for (conversation of filteredConversations(); track conversation.id) {
+            <button type="button" class="contact-button"
+              [class.selected]="selectedId() === conversation.id"
+              [disabled]="recording() || startingRecording() || sendingAudio() || sendingVisual()"
+              (click)="selectConversation(conversation)">
+              <span class="contact-name">{{ conversation.name }}</span>
+              @if (conversation.phone && conversation.phone !== conversation.name) {
+                <span class="contact-phone">{{ conversation.phone }}</span>
+              }
+              @if (conversation.lastMessage) {
+                <span class="contact-preview">{{ conversation.lastMessage }}</span>
+              }
+            </button>
+          } @empty {
+            <p class="empty-list">
+              {{ search() ? 'Nenhum contato encontrado.' : 'Aguardando a sincronização dos contatos e conversas.' }}
+            </p>
+          }
+        </div>
+      </aside>
+
+      <section class="conversation-panel" aria-label="Mensagens">
+        @if (selectedConversation(); as selected) {
+          <div class="conversation-heading">
+            <h2>{{ selected.name }}</h2>
+            @if (selected.phone && selected.phone !== selected.name) {
+              <span>{{ selected.phone }}</span>
+            }
+          </div>
+          <div #messageList class="message-list" role="log" aria-label="Histórico da conversa">
+            @for (message of messages(); track message.id + ':' + message.fromMe) {
+              <div class="message-row" [class.from-me]="message.fromMe">
+                <div class="message-bubble">
+                  @if (message.kind === 'audio') {
+                    <span class="message-text">Mensagem de voz</span>
+                    @if (message.audioAvailable) {
+                      <audio controls preload="none" [src]="audioUrl(message)">Seu navegador não reproduz áudio.</audio>
+                    } @else {
+                      <span class="audio-pending">Áudio carregando ou indisponível.</span>
+                    }
+                  } @else if (message.kind === 'image' || message.kind === 'sticker') {
+                    @if (message.visualAvailable) {
+                      <img class="message-image" [class.sticker]="message.kind === 'sticker'"
+                        [src]="visualUrl(message)" [alt]="message.kind === 'sticker' ? 'Figurinha recebida' : 'Imagem da conversa'" />
+                    } @else {
+                      <span class="audio-pending">{{ message.kind === 'sticker' ? 'Figurinha' : 'Imagem' }} carregando ou indisponível.</span>
+                    }
+                    @if (message.text) { <span class="message-text">{{ message.text }}</span> }
+                  } @else {
+                    <span class="message-text">{{ messageLabel(message) }}</span>
+                  }
+                  <time [attr.datetime]="message.timestamp">{{ message.timestamp | date:'dd/MM HH:mm' }}</time>
+                </div>
+              </div>
+            } @empty {
+              <p class="empty-messages">Nenhuma mensagem sincronizada nesta conversa.</p>
+            }
+          </div>
+          <form class="composer" (ngSubmit)="sendMessage()">
+            <label class="visually-hidden" for="message">Mensagem</label>
+            <textarea id="message" name="message" rows="2" maxlength="4096"
+              placeholder="Digite sua mensagem" required [(ngModel)]="messageText"
+              [disabled]="sending()"></textarea>
+            <button type="submit" [disabled]="sending() || !messageText.trim()">
+              {{ sending() ? 'Enviando...' : 'Enviar' }}
+            </button>
+          </form>
+          @if (sendError()) { <p class="error composer-error" role="alert">{{ sendError() }}</p> }
+          <div class="image-actions">
+            <label for="image-input">Escolher imagem</label>
+            <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp"
+              (change)="selectImage($event)" [disabled]="sendingVisual()" />
+            @if (imagePreviewUrl(); as preview) {
+              <img class="image-preview" [src]="preview" alt="Prévia da imagem selecionada" />
+              <button type="button" (click)="sendVisual('image')" [disabled]="sendingVisual()">
+                {{ sendingVisual() ? 'Enviando...' : 'Enviar imagem' }}
+              </button>
+              <button type="button" (click)="sendVisual('sticker')" [disabled]="sendingVisual()">Enviar como figurinha</button>
+              <button class="secondary-button" type="button" (click)="discardImage()" [disabled]="sendingVisual()">Descartar</button>
+            }
+          </div>
+          @if (imageError()) { <p class="error composer-error" role="alert">{{ imageError() }}</p> }
+          <div class="audio-actions">
+            @if (recording()) {
+              <span class="recording-label">Gravando...</span>
+              <button type="button" (click)="stopRecording()">Parar gravação</button>
+            } @else if (recordedAudio()) {
+              @if (audioPreviewUrl(); as preview) {
+                <audio controls [src]="preview">Prévia da gravação</audio>
+              }
+              <button type="button" (click)="sendRecordedAudio()" [disabled]="sendingAudio()">
+                {{ sendingAudio() ? 'Enviando áudio...' : 'Enviar áudio' }}
+              </button>
+              <button class="secondary-button" type="button" (click)="discardRecording()" [disabled]="sendingAudio()">Descartar</button>
+            } @else {
+              <button type="button" (click)="startRecording()" [disabled]="startingRecording()">
+                {{ startingRecording() ? 'Abrindo microfone...' : 'Gravar áudio' }}
+              </button>
+            }
+          </div>
+          @if (audioError()) { <p class="error composer-error" role="alert">{{ audioError() }}</p> }
+        } @else {
+          <p class="choose-contact">Selecione um contato para ver as mensagens e conversar.</p>
         }
-      </ul>
+      </section>
     </section>
   }
 </main>
